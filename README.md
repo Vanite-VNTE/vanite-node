@@ -16,10 +16,13 @@ Download the x86-64 archive for Windows or Linux and verify it against `SHA256SU
 
 The first run initializes archive storage and fetches blocks from peers. Allow TCP 30333 inbound if other nodes should be able to reach yours. The default RPC endpoint for local applications is `http://127.0.0.1:9944`. Supply `--base-path PATH` to select the data directory. Existing operators can reuse their v2 data directory after stopping the old process. Keep the chain ID in the supplied spec so the SDK locates that database.
 
+The specification lists one public bootnode. Peers discover each other after connecting. A new node with an empty peer store needs a reachable first peer. During a bootnode outage, supply another reachable operator's multiaddress with `--bootnodes /dns4/HOST/tcp/30333/p2p/PEER_ID`.
+
 | Network identity | Value |
 |---|---|
 | Genesis hash | `0x695032bed18c99235e1f373a0621dadaebf0bbbcfc51e863dfbb26c58f50c290` |
 | Raw spec file SHA-256 | `10ff1e7c4d947301d09e56642f8a44f8bbeea84a55b64106de25a8f640b4bf40` |
+| Genesis runtime Wasm SHA-256 | `26cfcf57df5b3059bca3f399b0c8ae7639e9c54280cb219363e0f9d8e8e9021b` |
 | Peer protocol | `vanitypow-bounty-v2` |
 | Token | VNTE, 8 decimals |
 
@@ -37,7 +40,20 @@ For a native Windows build use Visual Studio 2022 x64 Build Tools, Rust MSVC, LL
 cargo build --locked --offline --release --target x86_64-pc-windows-msvc -p vanite-node
 ~~~
 
-To compile a runtime for inspection or development, install the `wasm32v1-none` Rust target, set `CARGO_TARGET_WASM32V1_NONE_RUSTFLAGS` to `--cfg substrate_runtime -C link-arg=--export-table -C link-arg=--export=__heap_base -C link-arg=--import-memory`, and run `cargo build --locked --profile wasm --target wasm32v1-none -p vanite-runtime --no-default-features`. The original genesis Wasm in `network/testnet.json` is part of the chain identity.
+### Reproduce the deployed runtime
+
+Use Rust 1.98.0 on x86-64 Debian 12. The reference build uses the `rust:1.98.0-bookworm` container with the checkout at `/src`, Cargo home at `/usr/local/cargo`, the Linux build dependencies above, and Python 3. From the checkout, run the following commands. The runtime keeps its deployed Cargo package name because that name affects the Wasm bytes.
+
+~~~sh
+rustup target add wasm32v1-none
+export CARGO_INCREMENTAL=0
+export CARGO_TARGET_DIR=/build
+export CARGO_TARGET_WASM32V1_NONE_RUSTFLAGS='--cfg substrate_runtime -C link-arg=--export-table -C link-arg=--export=__heap_base -C link-arg=--import-memory'
+cargo build --locked --profile wasm --target wasm32v1-none -p vanitypow-runtime --no-default-features
+python3 packaging/verify_runtime.py /build/wasm32v1-none/wasm/vanitypow_runtime.wasm
+~~~
+
+The verifier compares the candidate byte for byte with `:code` in the raw specification and checks the SHA-256 against `network/network.json`. A successful comparison prints the genesis runtime hash shown above.
 
 ## Source layout and licenses
 

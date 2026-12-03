@@ -1,6 +1,7 @@
 {
   "genesis": "0x695032bed18c99235e1f373a0621dadaebf0bbbcfc51e863dfbb26c58f50c290",
   "chain_sha256": "10ff1e7c4d947301d09e56642f8a44f8bbeea84a55b64106de25a8f640b4bf40",
+  "genesis_wasm_sha256": "26cfcf57df5b3059bca3f399b0c8ae7639e9c54280cb219363e0f9d8e8e9021b",
   "genesis_time": 1796249768,
   "launch_candidates_per_second": 500000000,
   "block_seconds": 60,

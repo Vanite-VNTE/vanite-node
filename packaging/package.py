@@ -6,6 +6,7 @@ from pathlib import Path
 import tarfile
 import tomllib
 import zipfile
+from verify_runtime import genesis_code
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,11 +39,12 @@ def notices(vendor):
 
 
 def package(binary, vendor, platform, destination):
+    genesis_code()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     windows = platform == "windows"
     contents = {f"vanite-node{'.exe' if windows else ''}": binary.read_bytes(),
                 "THIRD-PARTY-NOTICES.txt": notices(vendor)}
-    for name in ["README.md","LICENSE","network/testnet.json","network/network.json"]:
+    for name in ["README.md","LICENSE","network/testnet.json","network/network.json","packaging/verify_runtime.py"]:
         contents[name] = (ROOT / name).read_bytes()
     for f in sorted((ROOT / "LICENSES").iterdir()):
         contents["LICENSES/" + f.name] = f.read_bytes()

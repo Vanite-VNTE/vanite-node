@@ -42,7 +42,7 @@ sp-session = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe
 sp-transaction-pool = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
 sp-version = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
 vanity-bounties = { path = "pallets/vanity-bounties", default-features = false }
-vanite-runtime = { path = "runtime", default-features = false }
+vanite-runtime = { package = "vanitypow-runtime", path = "runtime", default-features = false }
 
 [profile.dev]
 debug = 0

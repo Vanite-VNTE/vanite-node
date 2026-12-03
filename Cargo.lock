@@ -9798,11 +9798,11 @@ dependencies = [
  "sp-runtime",
  "tokio",
  "vanity-bounties",
- "vanite-runtime",
+ "vanitypow-runtime",
 ]
 
 [[package]]
-name = "vanite-runtime"
+name = "vanitypow-runtime"
 version = "0.2.0"
 dependencies = [
  "frame-executive",

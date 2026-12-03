@@ -1,5 +1,6 @@
 [package]
-name = "vanite-runtime"
+# The crate name is part of the deployed Wasm's build identity.
+name = "vanitypow-runtime"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
