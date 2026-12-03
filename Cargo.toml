@@ -1,0 +1,55 @@
+[workspace]
+members = ["node", "runtime", "pallets/vanity-bounties"]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+codec = { package = "parity-scale-codec", version = "3.7.5", default-features = false, features = ["derive", "max-encoded-len"] }
+scale-info = { version = "2.11.6", default-features = false, features = ["derive"] }
+k256 = { version = "0.13.4", default-features = false, features = ["ecdsa", "schnorr", "pkcs8"] }
+hex = { version = "0.4.3", default-features = false, features = ["alloc"] }
+# Upstream polkadot-stable2609-2. Keep client, runtime and their shared types on one revision.
+frame-executive = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+frame-support = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+frame-system = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+pallet-balances = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-block-builder = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-cli = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-consensus = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-consensus-pow = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-executor = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-network = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-network-common = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-network-sync = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-service = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-transaction-pool-api = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sc-transaction-pool = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-api = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-block-builder = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-blockchain = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-consensus = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-core = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-genesis-builder = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-inherents = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-io = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-offchain = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-runtime = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-session = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-transaction-pool = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+sp-version = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+vanity-bounties = { path = "pallets/vanity-bounties", default-features = false }
+vanite-runtime = { path = "runtime", default-features = false }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.wasm]
+inherits = "release"
+panic = "abort"
+lto = "thin"
+opt-level = "s"

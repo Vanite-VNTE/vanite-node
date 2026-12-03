@@ -1,0 +1,37 @@
+[package]
+name = "vanite-node"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository = "https://github.com/Vanite-VNTE/vanite-node"
+
+[dependencies]
+async-trait = "0.1"
+tokio = { version = "1", features = ["sync", "time"] }
+log = "0.4"
+clap = { version = "4", features = ["derive"] }
+jsonrpsee = { version = "0.24.11", features = ["server"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = { workspace = true, features = ["std"] }
+codec = { workspace = true, features = ["std"] }
+k256 = { workspace = true, features = ["std"] }
+sc-cli.workspace = true
+sc-service.workspace = true
+sc-block-builder.workspace = true
+sc-consensus.workspace = true
+sc-consensus-pow.workspace = true
+sc-network.workspace = true
+sc-network-common.workspace = true
+sc-network-sync.workspace = true
+sc-transaction-pool-api.workspace = true
+sc-transaction-pool.workspace = true
+sp-blockchain.workspace = true
+sp-consensus.workspace = true
+sc-executor = { workspace = true, features = ["std"] }
+sp-core = { workspace = true, features = ["std"] }
+sp-api = { workspace = true, features = ["std"] }
+sp-io = { workspace = true, features = ["std"] }
+sp-runtime = { workspace = true, features = ["std"] }
+vanite-runtime = { workspace = true, features = ["std"] }
+vanity-bounties = { workspace = true, features = ["std"] }

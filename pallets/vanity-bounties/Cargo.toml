@@ -1,0 +1,20 @@
+[package]
+name = "vanity-bounties"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+codec.workspace = true
+scale-info.workspace = true
+k256.workspace = true
+hex.workspace = true
+frame-support.workspace = true
+frame-system.workspace = true
+sp-io.workspace = true
+sp-core.workspace = true
+sp-runtime.workspace = true
+
+[features]
+default = ["std"]
+std = ["codec/std", "scale-info/std", "k256/std", "hex/std", "frame-support/std", "frame-system/std", "sp-io/std", "sp-core/std", "sp-runtime/std"]
