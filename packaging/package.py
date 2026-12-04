@@ -44,7 +44,7 @@ def package(binary, vendor, platform, destination):
     windows = platform == "windows"
     contents = {f"vanite-node{'.exe' if windows else ''}": binary.read_bytes(),
                 "THIRD-PARTY-NOTICES.txt": notices(vendor)}
-    for name in ["README.md","LICENSE","network/testnet.json","network/network.json","packaging/verify_runtime.py"]:
+    for name in ["README.md","LICENSE","network/local-v3.json","network/local-v3-network.json","packaging/verify_runtime.py"]:
         contents[name] = (ROOT / name).read_bytes()
     for f in sorted((ROOT / "LICENSES").iterdir()):
         contents["LICENSES/" + f.name] = f.read_bytes()

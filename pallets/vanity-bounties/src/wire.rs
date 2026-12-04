@@ -1,180 +1,129 @@
-use alloc::vec::Vec;
+//! Shared Vanite PoW and v3 bounty work verification.
 use k256::{
-    ecdsa::{signature::hazmat::PrehashVerifier, Signature, VerifyingKey},
-    elliptic_curve::sec1::ToEncodedPoint,
-    ProjectivePoint, PublicKey, SecretKey,
+    elliptic_curve::{sec1::ToEncodedPoint, PrimeField},
+    ProjectivePoint, PublicKey, Scalar, SecretKey,
 };
-use sp_core::{H160, H256};
+use sp_core::{H160, H256, U256};
 use sp_io::hashing::{keccak_256, sha2_256};
 
-pub const BOUNTY_DOMAIN: &[u8] = b"VanityPoW/bounty-v1/transaction\0";
-const TRANSFER_DOMAIN: &[u8] = b"VanityPoW/labchain-v1/transaction\0";
+const GROUP_ORDER: U256 = U256([
+    0xbfd25e8cd0364141,
+    0xbaaedce6af48a03b,
+    0xfffffffffffffffe,
+    u64::MAX,
+]);
 
 pub fn point(bytes: &[u8; 33]) -> Option<PublicKey> {
     PublicKey::from_sec1_bytes(bytes).ok()
 }
 
 pub fn address(key: &PublicKey) -> H160 {
-    let uncompressed = key.to_encoded_point(false);
-    H160::from_slice(&keccak_256(&uncompressed.as_bytes()[1..])[12..])
+    let public = key.to_encoded_point(false);
+    H160::from_slice(&keccak_256(&public.as_bytes()[1..])[12..])
 }
 
-pub enum Action {
-    Transfer {
-        to: H160,
-        amount: u64,
-    },
-    Open {
-        buyer: [u8; 33],
-        kind: u8,
-        pattern: Vec<u8>,
-        amount: u64,
-        lifetime: u32,
-    },
-    Reserve {
-        id: H256,
-        offset: [u8; 33],
-        proof: [u8; 64],
-    },
-    Reveal {
-        id: H256,
-        scalar: [u8; 32],
-    },
-}
-
-pub struct Transaction {
-    pub id: H256,
-    pub key: [u8; 33],
-    pub sender: H160,
-    pub nonce: u64,
-    pub fee: u64,
-    pub action: Action,
-}
-
-fn array<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
-    let (head, tail) = input.split_at_checked(N)?;
-    *input = tail;
-    head.try_into().ok()
-}
-
-impl Transaction {
-    /// Validate the chain-bound payload, canonical DER signature and sender key.
-    pub fn verify(wire: &[u8], chain_id: H256) -> Option<Self> {
-        let (mut input, bounty) = if let Some(b) = wire.strip_prefix(BOUNTY_DOMAIN) {
-            (b, true)
-        } else {
-            (wire.strip_prefix(TRANSFER_DOMAIN)?, false)
-        };
-        if array::<32>(&mut input)? != chain_id.0 {
-            return None;
-        }
-        let tag = if bounty {
-            array::<1>(&mut input)?[0]
-        } else {
-            0
-        };
-        if bounty && !(1..=3).contains(&tag) {
-            return None;
-        }
-        let key = array::<33>(&mut input)?;
-        let sender = address(&point(&key)?);
-        let transfer = if bounty {
-            None
-        } else {
-            Some(Action::Transfer {
-                to: H160(array(&mut input)?),
-                amount: u64::from_be_bytes(array(&mut input)?),
-            })
-        };
-        let fee = u64::from_be_bytes(array(&mut input)?);
-        let nonce = u64::from_be_bytes(array(&mut input)?);
-        let action = match tag {
-            0 => transfer?,
-            1 => {
-                let buyer = array(&mut input)?;
-                point(&buyer)?;
-                let kind = array::<1>(&mut input)?[0];
-                let len = u16::from_be_bytes(array(&mut input)?) as usize;
-                let (pattern, tail) = input.split_at_checked(len)?;
-                input = tail;
-                if !matches!(kind, 1 | 2)
-                    || !(1..=40).contains(&len)
-                    || !pattern
-                        .iter()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
-                {
-                    return None;
-                }
-                Action::Open {
-                    buyer,
-                    kind,
-                    pattern: pattern.to_vec(),
-                    amount: u64::from_be_bytes(array(&mut input)?),
-                    lifetime: u32::from_be_bytes(array(&mut input)?),
-                }
-            }
-            2 => Action::Reserve {
-                id: H256(array(&mut input)?),
-                offset: array(&mut input)?,
-                proof: array(&mut input)?,
-            },
-            3 => Action::Reveal {
-                id: H256(array(&mut input)?),
-                scalar: array(&mut input)?,
-            },
-            _ => return None,
-        };
-        let digest = sha2_256(&wire[..wire.len() - input.len()]);
-        let len = array::<1>(&mut input)?[0] as usize;
-        if input.len() != len || !(8..=72).contains(&len) {
-            return None;
-        }
-        let signature = Signature::from_der(input).ok()?;
-        if signature.normalize_s().is_some() || signature.to_der().as_bytes() != input {
-            return None;
-        }
-        VerifyingKey::from_sec1_bytes(&key)
-            .ok()?
-            .verify_prehash(&digest, &signature)
-            .ok()?;
-        Some(Self {
-            id: H256(sha2_256(wire)),
-            sender,
-            key,
-            nonce,
-            fee,
-            action,
-        })
+pub fn candidate_point(pre: &[u8], counter: u64) -> Option<PublicKey> {
+    if pre.len() != 205 {
+        return None;
     }
+    let base = point(pre[136..169].try_into().ok()?)?;
+    let mut bytes = b"VanityPoW/v0.1/preheader\0".to_vec();
+    bytes.extend_from_slice(pre);
+    let commit = sp_io::hashing::sha2_256(&bytes);
+    let mut bytes = b"VanityPoW/v0.1/scalar\0".to_vec();
+    bytes.extend_from_slice(&commit);
+    let s = U256::from_big_endian(&sp_io::hashing::sha2_256(&bytes)) % (GROUP_ORDER - 1) + 1;
+    let shift = Option::<Scalar>::from(Scalar::from_repr(s.to_big_endian().into()))?
+        + Scalar::from(counter);
+    let q = ProjectivePoint::from(*base.as_affine()) + ProjectivePoint::GENERATOR * shift;
+    PublicKey::from_affine(q.to_affine()).ok()
 }
 
-pub fn reservation(
+pub fn work_tag(chain: H256, id: H256, finder: H160, base: &[u8]) -> [u8; 16] {
+    let mut data = b"Vanite/v3/finder-work\0".to_vec();
+    data.extend_from_slice(chain.as_bytes());
+    data.extend_from_slice(id.as_bytes());
+    data.extend_from_slice(finder.as_bytes());
+    data.extend_from_slice(base);
+    sha2_256(&data)[..16].try_into().expect("fixed hash length")
+}
+
+pub fn claim_address(
     chain: H256,
     id: H256,
-    finder: &[u8; 33],
-    offset: &[u8; 33],
-    proof: &[u8; 64],
+    finder: H160,
     buyer: &[u8; 33],
+    proof: &crate::ClaimProof,
 ) -> Option<H160> {
-    let offset_key = point(offset)?;
-    let mut message = b"VanityPoW/bounty-v1/reservation\0".to_vec();
-    for field in [
-        chain.as_bytes(),
-        id.as_bytes(),
-        finder.as_slice(),
-        offset.as_slice(),
-    ] {
-        message.extend_from_slice(field);
+    let pre = &proof.preheader;
+    if pre[..4] != 1u32.to_be_bytes()
+        || pre[4..36] != chain.0
+        || pre[169..185] != work_tag(chain, id, finder, &pre[136..169])
+    {
+        return None;
     }
-    let vk = k256::schnorr::VerifyingKey::from_bytes(&offset[1..]).ok()?;
-    let sig = k256::schnorr::Signature::try_from(proof.as_slice()).ok()?;
-    vk.verify_prehash(&sha2_256(&message), &sig).ok()?;
-    let sum = ProjectivePoint::from(*point(buyer)?.as_affine()) + offset_key.as_affine();
-    Some(address(&PublicKey::from_affine(sum.to_affine()).ok()?))
+    let offset = SecretKey::from_slice(&proof.scalar).ok()?;
+    let owned = ProjectivePoint::from(*point(buyer)?.as_affine()) + offset.public_key().as_affine();
+    let mined = candidate_point(pre, proof.counter)?;
+    (owned.to_affine() == *mined.as_affine()).then(|| address(&mined))
 }
 
-pub fn opens_offset(scalar: &[u8; 32], offset: &[u8; 33]) -> bool {
-    SecretKey::from_slice(scalar)
-        .ok()
-        .is_some_and(|s| s.public_key().to_encoded_point(true).as_bytes() == offset)
+pub fn bounty_id(chain: H256, funder: H160, terms: &[u8], nonce: u64) -> H256 {
+    let mut data = b"Vanite/v3/bounty\0".to_vec();
+    data.extend_from_slice(chain.as_bytes());
+    data.extend_from_slice(funder.as_bytes());
+    data.extend_from_slice(terms);
+    data.extend_from_slice(&nonce.to_le_bytes());
+    H256(sp_io::hashing::blake2_256(&data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_work_receipt_binds_network_bounty_payee_and_full_point() {
+        let chain = H256::repeat_byte(1);
+        let id = H256::repeat_byte(2);
+        let finder = H160::repeat_byte(3);
+        let base =
+            PublicKey::from_affine((ProjectivePoint::GENERATOR * Scalar::from(12u64)).to_affine())
+                .unwrap()
+                .to_encoded_point(true);
+        let buyer: [u8; 33] =
+            PublicKey::from_affine((ProjectivePoint::GENERATOR * Scalar::from(5u64)).to_affine())
+                .unwrap()
+                .to_encoded_point(true)
+                .as_bytes()
+                .try_into()
+                .unwrap();
+        let mut pre = [0u8; 205];
+        pre[..4].copy_from_slice(&1u32.to_be_bytes());
+        pre[4..36].copy_from_slice(chain.as_bytes());
+        pre[136..169].copy_from_slice(base.as_bytes());
+        pre[169..185].copy_from_slice(&work_tag(chain, id, finder, base.as_bytes()));
+        let mut bytes = b"VanityPoW/v0.1/preheader\0".to_vec();
+        bytes.extend_from_slice(&pre);
+        let mut challenge = b"VanityPoW/v0.1/scalar\0".to_vec();
+        challenge.extend_from_slice(&sha2_256(&bytes));
+        let shift = U256::from_big_endian(&sha2_256(&challenge)) % (GROUP_ORDER - 1) + 1;
+        let offset = (shift + U256::from(7 + 19)) % GROUP_ORDER;
+        let mut proof = crate::ClaimProof {
+            preheader: pre,
+            counter: 19,
+            scalar: offset.to_big_endian(),
+        };
+        let expected = address(&candidate_point(&pre, 19).unwrap());
+        assert_eq!(
+            claim_address(chain, id, finder, &buyer, &proof),
+            Some(expected)
+        );
+        assert!(claim_address(chain, id, H160::repeat_byte(4), &buyer, &proof).is_none());
+        assert!(claim_address(chain, H256::zero(), finder, &buyer, &proof).is_none());
+        assert!(claim_address(H256::zero(), id, finder, &buyer, &proof).is_none());
+        proof.counter += 1;
+        assert!(claim_address(chain, id, finder, &buyer, &proof).is_none());
+        proof.scalar = [0; 32];
+        assert!(claim_address(chain, id, finder, &buyer, &proof).is_none());
+    }
 }

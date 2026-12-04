@@ -1,6 +1,5 @@
 use crate::service::Client;
 use codec::{DecodeAll, Encode};
-use k256::{elliptic_curve::PrimeField, ProjectivePoint, PublicKey, Scalar};
 use sc_consensus_pow::{Error, PowAlgorithm};
 use sp_blockchain::HeaderBackend;
 use sp_core::{H256, U256};
@@ -9,8 +8,8 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use vanity_bounties::{wire, Job, ENGINE, GENESIS_TIME};
 use vanite_runtime::{Header, OpaqueBlock as Block};
+use vanity_bounties::{wire, Job, ENGINE, GENESIS_TIME};
 
 pub const MAX_TARGET: U256 = U256([u64::MAX, u64::MAX, u32::MAX as u64, 0]);
 pub const SCHEDULE_KEY: &[u8] = b":vanitypow:asert:v1";
@@ -45,13 +44,6 @@ impl Schedule {
         })
     }
 }
-const GROUP_ORDER: U256 = U256([
-    0xbfd25e8cd0364141,
-    0xbaaedce6af48a03b,
-    0xfffffffffffffffe,
-    u64::MAX,
-]);
-
 pub fn target(schedule: Schedule, height: u64, parent_time: u64) -> U256 {
     let schedule_error =
         i128::from(parent_time) - i128::from(schedule.genesis_time) - 60 * i128::from(height);
@@ -115,20 +107,7 @@ pub fn preheader(chain: H256, parent: &Header, pre_hash: H256, job: &Job, t: U25
 }
 
 pub fn candidate(pre: &[u8], counter: u64) -> Option<[u8; 20]> {
-    if pre.len() != 205 {
-        return None;
-    }
-    let base = wire::point(pre[136..169].try_into().ok()?)?;
-    let mut bytes = b"VanityPoW/v0.1/preheader\0".to_vec();
-    bytes.extend_from_slice(pre);
-    let commit = sp_io::hashing::sha2_256(&bytes);
-    let mut bytes = b"VanityPoW/v0.1/scalar\0".to_vec();
-    bytes.extend_from_slice(&commit);
-    let s = U256::from_big_endian(&sp_io::hashing::sha2_256(&bytes)) % (GROUP_ORDER - 1) + 1;
-    let shift = Option::<Scalar>::from(Scalar::from_repr(s.to_big_endian().into()))?
-        + Scalar::from(counter);
-    let q = ProjectivePoint::from(*base.as_affine()) + ProjectivePoint::GENERATOR * shift;
-    Some(wire::address(&PublicKey::from_affine(q.to_affine()).ok()?).0)
+    wire::candidate_point(pre, counter).map(|key| wire::address(&key).0)
 }
 
 #[derive(Clone)]
@@ -207,5 +186,4 @@ mod tests {
         assert!(Schedule::from_storage(&[0; 28]).is_err());
         assert!(Schedule::from_storage(&[1; 27]).is_err());
     }
-
 }

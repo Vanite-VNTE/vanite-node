@@ -1,0 +1,2 @@
+[target.wasm32v1-none]
+rustflags = ["--cfg", "substrate_runtime", "-C", "link-arg=--export-table", "-C", "link-arg=--export=__heap_base", "-C", "link-arg=--import-memory"]

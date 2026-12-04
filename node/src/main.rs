@@ -8,6 +8,8 @@ use vanite_runtime::OpaqueBlock;
 
 #[derive(Debug, clap::Parser)]
 #[command(mut_arg("pool_type", |arg| arg.default_value("single-state")))]
+#[command(mut_arg("rpc_port", |arg| arg.default_value("9946")))]
+#[command(mut_arg("port", |arg| arg.default_value("30336")))]
 struct Cli {
     #[command(flatten)]
     run: sc_cli::RunCmd,
@@ -35,8 +37,8 @@ impl SubstrateCli for Cli {
     fn load_spec(&self, id: &str) -> Result<Box<dyn sc_service::ChainSpec>, String> {
         use sc_service::GenericChainSpec;
         let spec: GenericChainSpec = match id {
-            "" | "testnet" | "vanite" => GenericChainSpec::from_json_bytes(
-                &include_bytes!("../../network/testnet.json")[..],
+            "" | "local-v3" | "vanite-v3" => GenericChainSpec::from_json_bytes(
+                &include_bytes!("../../network/local-v3.json")[..],
             )?,
             path => GenericChainSpec::from_json_file(path.into())?,
         };

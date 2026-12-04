@@ -13,11 +13,11 @@ use sp_blockchain::HeaderBackend;
 use sp_core::{H160, H256, U256};
 use sp_runtime::{traits::Header as _, Digest, DigestItem, OpaqueExtrinsic};
 use std::sync::Arc;
-use vanity_bounties::{Job, Status, Wire, ENGINE};
 use vanite_runtime::{
     ledger::{VanityIssuance, VanityLedger},
     OpaqueBlock as Block,
 };
+use vanity_bounties::{Job, Status, ENGINE};
 
 fn err(e: impl std::fmt::Display) -> ErrorObjectOwned {
     ErrorObjectOwned::owned(-32001, e.to_string(), None::<()>)
@@ -90,7 +90,23 @@ fn template(
             builder.push(xt).map_err(err)?;
         }
     } else {
-        for pending in pool.ready().take(1000) {
+        let claim_prefix = "VaniteClaim".encode();
+        let mut ordinary = 0;
+        let mut claims = 0;
+        for pending in pool.ready() {
+            let is_claim = pending
+                .provides()
+                .iter()
+                .any(|tag| tag.starts_with(&claim_prefix));
+            let (attempts, limit) = if is_claim {
+                (&mut claims, 32)
+            } else {
+                (&mut ordinary, 1000)
+            };
+            if *attempts >= limit {
+                continue;
+            }
+            *attempts += 1;
             // Invalid or stale pool entries must not keep other valid transactions out of a proposal.
             let _ = builder.push(pending.data().as_ref().clone());
         }
@@ -104,11 +120,8 @@ fn template(
 }
 
 fn extrinsic(payload: &str) -> Result<OpaqueExtrinsic, ErrorObjectOwned> {
-    let wire: Wire = bytes(payload, 512)?
-        .try_into()
-        .map_err(|_| err("oversized transaction"))?;
-    let xt = vanite_runtime::native_extrinsic(wire);
-    OpaqueExtrinsic::try_from_encoded_extrinsic(&xt.encode()).map_err(err)
+    let raw = bytes(payload, 1024)?;
+    OpaqueExtrinsic::try_from_encoded_extrinsic(&raw).map_err(err)
 }
 
 pub fn methods(
@@ -154,9 +167,19 @@ pub fn methods(
             }
         }
     })?;
-    module.register_method("vanity_encodeTransaction", |params, _, _| {
-        let (data,): (String,) = params.parse()?;
-        Ok::<_, ErrorObjectOwned>(format!("0x{}", hex::encode(extrinsic(&data)?.encode())))
+    let c = client.clone();
+    module.register_method("vanity_fee", move |params, _, _| {
+        let (data, at): (String, Option<H256>) = params.parse()?;
+        let raw = bytes(&data, 1024)?;
+        let xt = vanite_runtime::UncheckedExtrinsic::decode_all(&mut &raw[..]).map_err(err)?;
+        c.runtime_api()
+            .fee(at.unwrap_or(c.info().best_hash), xt, raw.len() as u32)
+            .map_err(err)
+    })?;
+    let c = client.clone();
+    module.register_method("vanity_outcomes", move |params, _, _| {
+        let (at,): (H256,) = params.parse()?;
+        c.runtime_api().outcomes(at).map_err(err)
     })?;
     let c = client.clone();
     module.register_method("vanity_account", move |params, _, _| {
@@ -174,8 +197,6 @@ pub fn methods(
         Ok::<_,ErrorObjectOwned>(value.map(|r| {
             let state = match r.status {
                 Status::Open => json!({"status":"open"}),
-                Status::Expired => json!({"status":"expired"}),
-                Status::Reserved { finder, offset, height } => json!({"status":"reserved","finder":hex::encode(finder),"offset":hex::encode(offset),"height":height}),
                 Status::Paid { finder, scalar, height } => json!({"status":"paid","finder":finder,"scalar":hex::encode(scalar),"height":height}),
             };
             json!({"amount":r.amount,"funder":r.funder,"refund":r.refund,"opening":r.opening,"state":state,

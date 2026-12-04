@@ -11,7 +11,6 @@ use sp_core::{H160, H256};
 
 pub const ENGINE: [u8; 4] = *b"pow_";
 pub const GENESIS_TIME: u64 = 1_792_069_200;
-pub type Wire = BoundedVec<u8, ConstU32<512>>;
 pub type Pattern = BoundedVec<u8, ConstU32<40>>;
 
 #[derive(
@@ -29,17 +28,11 @@ pub struct Job {
 )]
 pub enum Status {
     Open,
-    Reserved {
-        finder: [u8; 33],
-        offset: [u8; 33],
-        height: u64,
-    },
     Paid {
         finder: H160,
         scalar: [u8; 32],
         height: u64,
     },
-    Expired,
 }
 
 #[derive(
@@ -56,46 +49,46 @@ pub struct Record {
     pub status: Status,
 }
 
+#[derive(
+    Clone, Debug, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen,
+)]
+pub struct ClaimProof {
+    pub scalar: [u8; 32],
+    pub preheader: [u8; 205],
+    pub counter: u64,
+}
+
+pub const CLEANUP_PER_BLOCK: usize = 32;
+
 #[frame_support::pallet]
 pub mod pallet {
     use super::*;
-    use crate::wire::{Action, Transaction};
     use codec::DecodeAll;
-    use frame_support::{
-        storage::{with_transaction, TransactionOutcome},
-        traits::{
-            fungible::{Inspect, Mutate, MutateHold},
-            tokens::{
-                Fortitude::Polite, Precision::Exact, Preservation::Expendable, Restriction::Free,
-            },
-        },
+    use frame_support::traits::{
+        fungible::{Inspect, Mutate, MutateHold},
+        tokens::{Fortitude::Polite, Precision::Exact, Preservation::Preserve, Restriction::Free},
     };
     use frame_system::pallet_prelude::*;
     use sp_runtime::{traits::SaturatedConversion, DigestItem};
 
     #[pallet::config]
-    pub trait Config: frame_system::Config<AccountId = H160, Hash = H256> {
+    pub trait Config: frame_system::Config<AccountId = H160, Hash = H256, Nonce = u64> {
         type Currency: Mutate<H160, Balance = u64>
             + MutateHold<H160, Reason = Self::BountyHoldReason>;
         type BountyHoldReason: From<HoldReason>;
     }
-
     #[pallet::pallet]
     pub struct Pallet<T>(_);
-
     #[pallet::composite_enum]
     pub enum HoldReason {
         #[codec(index = 0)]
         Principal,
     }
-
     #[pallet::storage]
     pub type Bounties<T> = StorageMap<_, Blake2_128Concat, H256, Record>;
+    // SCALE preserves byte arrays. Big-endian deadlines make trie iteration oldest-first.
     #[pallet::storage]
-    pub type Expiries<T> =
-        StorageMap<_, Twox64Concat, u64, BoundedVec<H256, ConstU32<32>>, ValueQuery>;
-    #[pallet::storage]
-    pub type Nonces<T> = StorageMap<_, Blake2_128Concat, H160, u64, ValueQuery>;
+    pub type Deadlines<T> = StorageMap<_, Identity, ([u8; 8], H256), ()>;
     #[pallet::storage]
     pub type Fees<T> = StorageValue<_, u64, ValueQuery>;
 
@@ -103,51 +96,35 @@ pub mod pallet {
     #[pallet::generate_deposit(pub(super) fn deposit_event)]
     pub enum Event<T: Config> {
         Opened(H256),
-        Reserved(H256, H160),
-        Paid(H256, H160),
-        Expired(H256),
+        Paid(H256, H160, [u8; 32]),
+        Refunded(H256),
     }
 
     #[pallet::error]
     pub enum Error<T> {
-        Wire,
-        Nonce,
         Funds,
         Overflow,
         Lifetime,
-        ExpiryFull,
         Unknown,
         Status,
         Deadline,
         Proof,
-        Match,
+        Pattern,
     }
 
     #[pallet::hooks]
     impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
         fn on_initialize(n: BlockNumberFor<T>) -> Weight {
             let height: u64 = n.saturated_into();
-            let due = Expiries::<T>::take(height);
+            let due: alloc::vec::Vec<_> = Deadlines::<T>::iter_keys()
+                .take(CLEANUP_PER_BLOCK)
+                .take_while(|(deadline, _)| u64::from_be_bytes(*deadline) <= height)
+                .collect();
             let count = due.len() as u64;
-            for id in due {
-                Bounties::<T>::mutate(id, |record| {
-                    let record = record
-                        .as_mut()
-                        .expect("expiry index refers to a live bounty");
-                    T::Currency::release(
-                        &HoldReason::Principal.into(),
-                        &record.funder,
-                        record.amount,
-                        Exact,
-                    )
-                    .expect("indexed bounty principal is held");
-                    frame_system::Pallet::<T>::dec_providers(&record.funder)
-                        .expect("bounty owns its provider");
-                    record.status = Status::Expired;
-                });
-                Self::deposit_event(Event::Expired(id));
+            for (_, id) in due {
+                Self::settle(id, height).expect("deadline and held principal created together");
             }
-            Weight::from_parts(30_000_000 + 150_000_000 * count, 512 + 4096 * count)
+            Weight::from_parts(30_000_000 + 300_000_000 * count, 1024 + 8192 * count)
         }
 
         fn on_finalize(n: BlockNumberFor<T>) {
@@ -180,175 +157,150 @@ pub mod pallet {
     #[pallet::call]
     impl<T: Config> Pallet<T> {
         #[pallet::call_index(0)]
-        #[pallet::weight(Weight::from_parts(100_000_000_000, 12_288))]
-        #[pallet::authorize(|_source, wire| Self::authorize_wire(wire))]
-        #[pallet::weight_of_authorize(Weight::from_parts(100_000_000_000, 12_288))]
-        #[frame_support::transactional]
-        pub fn submit(origin: OriginFor<T>, wire: Wire) -> DispatchResult {
-            frame_system::ensure_authorized(origin)?;
-            let chain = frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::default());
-            let tx = Transaction::verify(&wire, chain).ok_or(Error::<T>::Wire)?;
-            Self::apply(tx, chain)
+        #[pallet::weight(Weight::from_parts(500_000_000, 4096))]
+        pub fn transfer(origin: OriginFor<T>, to: H160, amount: u64) -> DispatchResult {
+            let sender = ensure_signed(origin)?;
+            ensure!(amount > 0, Error::<T>::Funds);
+            T::Currency::transfer(&sender, &to, amount, Preserve)?;
+            Ok(())
         }
-    }
 
-    impl<T: Config> Pallet<T> {
-        fn apply(tx: Transaction, chain: H256) -> DispatchResult {
-            let height: u64 = frame_system::Pallet::<T>::block_number().saturated_into();
-            ensure!(Nonces::<T>::get(tx.sender) == tx.nonce, Error::<T>::Nonce);
-            let next = tx.nonce.checked_add(1).ok_or(Error::<T>::Overflow)?;
-            T::Currency::burn_from(&tx.sender, tx.fee, Expendable, Exact, Polite)?;
-            Fees::<T>::try_mutate(|v| {
-                *v = v.checked_add(tx.fee).ok_or(Error::<T>::Overflow)?;
-                Ok::<_, DispatchError>(())
-            })?;
-            match tx.action {
-                Action::Transfer { to, amount } => {
-                    ensure!(
-                        amount > 0 && T::Currency::balance(&tx.sender) >= amount,
-                        Error::<T>::Funds
-                    );
-                    T::Currency::transfer(&tx.sender, &to, amount, Expendable)?;
-                }
-                Action::Open {
+        #[pallet::call_index(1)]
+        #[pallet::weight(Weight::from_parts(90_000_000_000, 8192))]
+        #[frame_support::transactional]
+        pub fn open(
+            origin: OriginFor<T>,
+            buyer: [u8; 33],
+            kind: u8,
+            pattern: Pattern,
+            amount: u64,
+            lifetime: u32,
+        ) -> DispatchResult {
+            let funder = ensure_signed(origin)?;
+            ensure!(wire::point(&buyer).is_some(), Error::<T>::Proof);
+            ensure!(
+                matches!(kind, 1 | 2)
+                    && !pattern.is_empty()
+                    && pattern
+                        .iter()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c)),
+                Error::<T>::Pattern
+            );
+            ensure!(amount >= issuance::COIN, Error::<T>::Funds);
+            ensure!((6..=1440).contains(&lifetime), Error::<T>::Lifetime);
+            let opening = Self::height();
+            let refund = opening
+                .checked_add(lifetime.into())
+                .ok_or(Error::<T>::Overflow)?;
+            let nonce = frame_system::Pallet::<T>::account_nonce(funder)
+                .checked_sub(1)
+                .ok_or(Error::<T>::Overflow)?;
+            let terms = (&buyer, kind, &pattern, amount, lifetime).encode();
+            let id = wire::bounty_id(Self::genesis(), funder, &terms, nonce);
+            ensure!(!Bounties::<T>::contains_key(id), Error::<T>::Status);
+            T::Currency::hold(&HoldReason::Principal.into(), &funder, amount)?;
+            Deadlines::<T>::insert((refund.to_be_bytes(), id), ());
+            Bounties::<T>::insert(
+                id,
+                Record {
+                    funder,
                     buyer,
                     kind,
                     pattern,
                     amount,
-                    lifetime,
-                } => {
-                    ensure!(
-                        amount > 0 && (6..=1440).contains(&lifetime),
-                        Error::<T>::Lifetime
-                    );
-                    ensure!(!Bounties::<T>::contains_key(tx.id), Error::<T>::Status);
-                    let refund = height
-                        .checked_add(lifetime as u64)
-                        .ok_or(Error::<T>::Overflow)?;
-                    Expiries::<T>::try_mutate(refund, |ids| {
-                        let index = ids.binary_search(&tx.id).unwrap_err();
-                        ids.try_insert(index, tx.id)
-                            .map_err(|_| Error::<T>::ExpiryFull)?;
-                        Ok::<_, DispatchError>(())
-                    })?;
-                    // The bounty owns a provider so its entire principal can be held, including the last coin.
-                    frame_system::Pallet::<T>::inc_providers(&tx.sender);
-                    T::Currency::hold(&HoldReason::Principal.into(), &tx.sender, amount)?;
-                    Bounties::<T>::insert(
-                        tx.id,
-                        Record {
-                            funder: tx.sender,
-                            buyer,
-                            kind,
-                            pattern: pattern.try_into().map_err(|_| Error::<T>::Match)?,
-                            amount,
-                            opening: height,
-                            refund,
-                            status: Status::Open,
-                        },
-                    );
-                    Self::deposit_event(Event::Opened(tx.id));
-                }
-                Action::Reserve { id, offset, proof } => {
-                    Bounties::<T>::try_mutate(id, |entry| {
-                        let r = entry.as_mut().ok_or(Error::<T>::Unknown)?;
-                        ensure!(r.status == Status::Open, Error::<T>::Status);
-                        ensure!(
-                            height > r.opening && height <= r.refund - 5,
-                            Error::<T>::Deadline
-                        );
-                        let candidate =
-                            wire::reservation(chain, id, &tx.key, &offset, &proof, &r.buyer)
-                                .ok_or(Error::<T>::Proof)?;
-                        let hex = hex::encode(candidate.as_bytes());
-                        let matches = if r.kind == 1 {
-                            hex.as_bytes().starts_with(&r.pattern)
-                        } else {
-                            hex.as_bytes().ends_with(&r.pattern)
-                        };
-                        ensure!(matches, Error::<T>::Match);
-                        r.status = Status::Reserved {
-                            finder: tx.key,
-                            offset,
-                            height,
-                        };
-                        Ok::<_, DispatchError>(())
-                    })?;
-                    Self::deposit_event(Event::Reserved(id, tx.sender));
-                }
-                Action::Reveal { id, scalar } => {
-                    let finder = Bounties::<T>::try_mutate(id, |entry| {
-                        let r = entry.as_mut().ok_or(Error::<T>::Unknown)?;
-                        let Status::Reserved {
-                            finder,
-                            offset,
-                            height: reserved,
-                        } = &r.status
-                        else {
-                            return Err(Error::<T>::Status.into());
-                        };
-                        ensure!(
-                            height > *reserved && height < r.refund,
-                            Error::<T>::Deadline
-                        );
-                        ensure!(wire::opens_offset(&scalar, offset), Error::<T>::Proof);
-                        let payee = wire::address(&wire::point(finder).ok_or(Error::<T>::Proof)?);
-                        if r.funder == payee {
-                            T::Currency::release(
-                                &HoldReason::Principal.into(),
-                                &r.funder,
-                                r.amount,
-                                Exact,
-                            )?;
-                        } else {
-                            T::Currency::transfer_on_hold(
-                                &HoldReason::Principal.into(),
-                                &r.funder,
-                                &payee,
-                                r.amount,
-                                Exact,
-                                Free,
-                                Polite,
-                            )?;
-                        }
-                        frame_system::Pallet::<T>::dec_providers(&r.funder)?;
-                        Expiries::<T>::mutate_exists(r.refund, |bucket| {
-                            if let Some(ids) = bucket {
-                                ids.retain(|v| *v != id);
-                                if ids.is_empty() {
-                                    *bucket = None
-                                }
-                            }
-                        });
-                        r.status = Status::Paid {
-                            finder: payee,
-                            scalar,
-                            height,
-                        };
-                        Ok::<_, DispatchError>(payee)
-                    })?;
-                    Self::deposit_event(Event::Paid(id, finder));
-                }
-            }
-            Nonces::<T>::insert(tx.sender, next);
+                    opening,
+                    refund,
+                    status: Status::Open,
+                },
+            );
+            Self::deposit_event(Event::Opened(id));
             Ok(())
         }
 
-        fn authorize_wire(
-            wire: &Wire,
-        ) -> Result<(ValidTransaction, Weight), TransactionValidityError> {
-            let chain = frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::default());
-            let tx = Transaction::verify(wire, chain).ok_or(InvalidTransaction::BadProof)?;
-            let key = (tx.sender, tx.nonce);
-            let applied: DispatchResult =
-                with_transaction(|| TransactionOutcome::Rollback(Self::apply(tx, chain)));
-            applied.map_err(|_| InvalidTransaction::Call)?;
-            let valid = ValidTransaction::with_tag_prefix("VanityPoW")
-                .and_provides(key)
-                .longevity(64)
-                .propagate(true)
-                .build()?;
-            Ok((valid, Weight::zero()))
+        #[pallet::call_index(2)]
+        #[pallet::weight((Weight::from_parts(40_000_000_000, 12_288), DispatchClass::Operational))]
+        #[frame_support::transactional]
+        pub fn claim(origin: OriginFor<T>, id: H256, proof: ClaimProof) -> DispatchResult {
+            let finder = ensure_signed(origin)?;
+            let mut record = Self::check_claim(finder, id, &proof)?;
+            if record.funder == finder {
+                T::Currency::release(&HoldReason::Principal.into(), &finder, record.amount, Exact)?;
+            } else {
+                T::Currency::transfer_on_hold(
+                    &HoldReason::Principal.into(),
+                    &record.funder,
+                    &finder,
+                    record.amount,
+                    Exact,
+                    Free,
+                    Polite,
+                )?;
+            }
+            record.status = Status::Paid {
+                finder,
+                scalar: proof.scalar,
+                height: Self::height(),
+            };
+            Bounties::<T>::insert(id, record);
+            Self::deposit_event(Event::Paid(id, finder, proof.scalar));
+            Ok(())
+        }
+
+        #[pallet::call_index(3)]
+        #[pallet::weight(Weight::from_parts(500_000_000, 8192))]
+        #[frame_support::transactional]
+        pub fn refund(origin: OriginFor<T>, id: H256) -> DispatchResult {
+            ensure_signed(origin)?;
+            Self::settle(id, Self::height())
+        }
+    }
+
+    impl<T: Config> Pallet<T> {
+        pub fn height() -> u64 {
+            frame_system::Pallet::<T>::block_number().saturated_into()
+        }
+        fn genesis() -> H256 {
+            frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::default())
+        }
+
+        pub fn check_claim(
+            finder: H160,
+            id: H256,
+            proof: &ClaimProof,
+        ) -> Result<Record, DispatchError> {
+            let record = Bounties::<T>::get(id).ok_or(Error::<T>::Unknown)?;
+            ensure!(record.status == Status::Open, Error::<T>::Status);
+            ensure!(
+                Self::height() > record.opening && Self::height() < record.refund,
+                Error::<T>::Deadline
+            );
+            let address = wire::claim_address(Self::genesis(), id, finder, &record.buyer, proof)
+                .ok_or(Error::<T>::Proof)?;
+            let hex = hex::encode(address);
+            let matches = if record.kind == 1 {
+                hex.as_bytes().starts_with(&record.pattern)
+            } else {
+                hex.as_bytes().ends_with(&record.pattern)
+            };
+            ensure!(matches, Error::<T>::Pattern);
+            Ok(record)
+        }
+
+        fn settle(id: H256, height: u64) -> DispatchResult {
+            let record = Bounties::<T>::get(id).ok_or(Error::<T>::Unknown)?;
+            ensure!(height >= record.refund, Error::<T>::Deadline);
+            if record.status == Status::Open {
+                T::Currency::release(
+                    &HoldReason::Principal.into(),
+                    &record.funder,
+                    record.amount,
+                    Exact,
+                )?;
+                Self::deposit_event(Event::Refunded(id));
+            }
+            Deadlines::<T>::remove((record.refund.to_be_bytes(), id));
+            Bounties::<T>::remove(id);
+            Ok(())
         }
     }
 }

@@ -26,8 +26,13 @@ sp-session.workspace = true
 sp-transaction-pool.workspace = true
 sp-version.workspace = true
 pallet-balances.workspace = true
+pallet-transaction-payment.workspace = true
 vanity-bounties.workspace = true
 
 [features]
 default = ["std"]
-std = ["codec/std", "scale-info/std", "frame-executive/std", "frame-system/std", "frame-support/std", "sp-api/std", "sp-block-builder/std", "sp-core/std", "sp-genesis-builder/std", "sp-inherents/std", "sp-io/std", "sp-offchain/std", "sp-runtime/std", "sp-session/std", "sp-transaction-pool/std", "sp-version/std", "pallet-balances/std", "vanity-bounties/std"]
+std = ["codec/std", "scale-info/std", "frame-executive/std", "frame-system/std", "frame-support/std", "sp-api/std", "sp-block-builder/std", "sp-core/std", "sp-genesis-builder/std", "sp-inherents/std", "sp-io/std", "sp-offchain/std", "sp-runtime/std", "sp-session/std", "sp-transaction-pool/std", "sp-version/std", "pallet-balances/std", "pallet-transaction-payment/std", "vanity-bounties/std"]
+
+[dev-dependencies]
+serde_json = "1"
+hex = { workspace = true, features = ["std"] }

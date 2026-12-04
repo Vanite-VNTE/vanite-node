@@ -3,7 +3,7 @@ members = ["node", "runtime", "pallets/vanity-bounties"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 publish = false
 
@@ -17,6 +17,7 @@ frame-executive = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9
 frame-support = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
 frame-system = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
 pallet-balances = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
+pallet-transaction-payment = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
 sc-block-builder = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
 sc-cli = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }
 sc-consensus = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", default-features = false }

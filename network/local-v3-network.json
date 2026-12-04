@@ -1,0 +1,9 @@
+{
+  "genesis": "0x0dbc02ba297bf231e33bb7bd4f37a89812d1f666536efa8f8efc90eff796e804",
+  "chain_sha256": "6944998ce3c9e01ca0b87d72dedabab82eeae380ef269dd52f93a630f61fb7c2",
+  "genesis_wasm_sha256": "118f17b2e554af20d80b30a6a3769e21b2d4958c853d37e1607aeb9a08a759c7",
+  "genesis_time": 1796342400,
+  "token_decimals": 8,
+  "genesis_issuance_atoms": "0",
+  "protocol_id": "vanite-local-v3"
+}
