@@ -37,7 +37,10 @@ impl SubstrateCli for Cli {
     fn load_spec(&self, id: &str) -> Result<Box<dyn sc_service::ChainSpec>, String> {
         use sc_service::GenericChainSpec;
         let spec: GenericChainSpec = match id {
-            "" | "local-v3" | "vanite-v3" => GenericChainSpec::from_json_bytes(
+            "" | "public-v3" | "testnet" => GenericChainSpec::from_json_bytes(
+                &include_bytes!("../../network/public-v3.json")[..],
+            )?,
+            "local-v3" | "vanite-v3" => GenericChainSpec::from_json_bytes(
                 &include_bytes!("../../network/local-v3.json")[..],
             )?,
             path => GenericChainSpec::from_json_file(path.into())?,

@@ -1,0 +1,22 @@
+[Unit]
+Description=Vanite public testnet v3 seed
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=vanite-public-v3
+WorkingDirectory=/opt/vanite-public-v3
+LoadCredential=seed-key:/etc/vanite-public-v3/seed-key
+ExecStart=/opt/vanite-public-v3/vanite-node --chain public-v3 --base-path /var/lib/vanite-public-v3 --database paritydb --sync full --name vanite-public-v3-seed --node-key-file %d/seed-key --listen-addr /ip4/0.0.0.0/tcp/30333 --public-addr /ip4/51.222.245.30/tcp/30333 --rpc-port 9946 --rpc-methods safe --no-mdns --no-telemetry --no-prometheus
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

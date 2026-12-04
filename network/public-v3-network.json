@@ -1,0 +1,12 @@
+{
+  "block_seconds": 60,
+  "chain_sha256": "6bce6cd7135e807e255e367f5abcf682f57246ae0a988200cf6212074229e4de",
+  "genesis": "0x0d07c2c24eba3c6adebcfa2145a63edcf60dc0a573f5483560eeedcfacfe49d1",
+  "genesis_issuance_atoms": "0",
+  "genesis_time": 1796400000,
+  "genesis_wasm_sha256": "118f17b2e554af20d80b30a6a3769e21b2d4958c853d37e1607aeb9a08a759c7",
+  "initial_target": "0000000024a67fcd1fa7a39fc8e88b57b9c1622e",
+  "launch_candidates_per_second": 500000000,
+  "protocol_id": "vanite-public-v3",
+  "token_decimals": 8
+}
