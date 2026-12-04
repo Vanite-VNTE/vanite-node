@@ -9,10 +9,35 @@ use sc_network_sync::{block_relay_protocol::BlockDownloader, SyncingService};
 use sp_blockchain::HeaderBackend;
 use sp_core::H256;
 use sp_runtime::traits::Header as _;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 use vanite_runtime::OpaqueBlock as Block;
 
 const BATCH: u32 = 128;
+const RECOVERY_SLOTS: usize = 8;
+
+fn refresh_queue<K: Copy + Eq + std::hash::Hash, V>(
+    queue: &mut VecDeque<K>,
+    eligible: &HashMap<K, V>,
+) {
+    queue.retain(|peer| eligible.contains_key(peer));
+    let queued: HashSet<_> = queue.iter().copied().collect();
+    queue.extend(
+        eligible
+            .keys()
+            .filter(|peer| !queued.contains(peer))
+            .copied(),
+    );
+}
+
+fn next_peers<K>(waiting: &mut VecDeque<K>, busy: usize) -> impl Iterator<Item = K> + '_ {
+    let count = waiting.len().min(RECOVERY_SLOTS.saturating_sub(busy));
+    waiting.drain(..count)
+}
+
 type Downloader = dyn BlockDownloader<Block>;
 
 async fn fetch(
@@ -143,6 +168,9 @@ pub async fn run(
 ) {
     let mut cursors = HashMap::new();
     let mut retry_after = HashMap::new();
+    let mut waiting = VecDeque::new();
+    let mut active = HashMap::new();
+    let mut tasks = tokio::task::JoinSet::new();
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Ok(peers) = sync.peers_info().await else {
@@ -152,38 +180,79 @@ pub async fn run(
         retry_after.retain(|id, until| {
             peers.iter().any(|(peer, _)| peer == id) && *until > std::time::Instant::now()
         });
-        // At most one bounded page per connected peer in a pass. A failed fork is
-        // retried after a cooldown without changing the current selection.
-        for (peer, head) in peers {
-            let cursor = cursors.get(&peer).copied();
-            if head.best_number == 0 || pow.0.header(head.best_hash).ok().flatten().is_some() {
-                cursors.remove(&peer);
+        while let Some(joined) = tasks.try_join_next_with_id() {
+            let (id, result) = match joined {
+                Ok(value) => value,
+                Err(error) => (error.id(), Err(error.to_string())),
+            };
+            let Some(peer) = active.remove(&id) else {
                 continue;
-            }
-            if retry_after.contains_key(&peer)
-                || (cursor.is_none() && head.best_number > pow.0.info().best_number)
-            {
-                continue;
-            }
-            match advance(
-                &*downloader,
-                &pow,
-                &importer,
-                peer,
-                (head.best_number, head.best_hash),
-                cursor,
-            )
-            .await
-            {
+            };
+
+            match result {
                 Ok(next) => {
                     cursors.insert(peer, next);
                 }
-                result => {
-                    log::debug!(target: "vanity-fork", "peer {peer} recovery deferred: {result:?}");
+                Err(error) => {
+                    log::debug!(target: "vanity-fork", "peer {peer} recovery deferred: {error}");
                     cursors.remove(&peer);
                     retry_after.insert(peer, std::time::Instant::now() + Duration::from_secs(15));
                 }
             }
         }
+        let mut eligible = HashMap::new();
+        for (peer, head) in peers {
+            if head.best_number == 0 || pow.0.header(head.best_hash).ok().flatten().is_some() {
+                cursors.remove(&peer);
+            } else if !active.values().any(|p| *p == peer)
+                && !retry_after.contains_key(&peer)
+                && (cursors.contains_key(&peer) || head.best_number <= pow.0.info().best_number)
+            {
+                eligible.insert(peer, (head.best_number, head.best_hash));
+            }
+        }
+        refresh_queue(&mut waiting, &eligible);
+        for peer in next_peers(&mut waiting, active.len()) {
+            let tip = eligible[&peer];
+            let cursor = cursors.get(&peer).copied();
+            let (downloader, pow, importer) = (downloader.clone(), pow.clone(), importer.clone());
+            let task = tasks.spawn(async move {
+                advance(&*downloader, &pow, &importer, peer, tip, cursor).await
+            });
+            active.insert(task.id(), peer);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn a_ready_peer_completes_while_another_download_is_pending() {
+        let mut waiting = VecDeque::from([0, 1]);
+        let mut tasks = tokio::task::JoinSet::new();
+        for peer in next_peers(&mut waiting, 0) {
+            tasks.spawn(async move {
+                if peer == 0 {
+                    std::future::pending::<()>().await
+                }
+                peer
+            });
+        }
+        let completed = tokio::time::timeout(Duration::from_secs(1), tasks.join_next())
+            .await
+            .unwrap();
+        assert_eq!(completed.unwrap().unwrap(), 1);
+        assert_eq!(tasks.len(), 1);
+    }
+
+    #[test]
+    fn waiting_peers_keep_their_turn_ahead_of_returning_and_new_peers() {
+        let mut queue = VecDeque::from([3, 4, 5]);
+        let eligible = HashMap::from([(1, ()), (4, ()), (5, ()), (6, ())]);
+        refresh_queue(&mut queue, &eligible);
+        assert_eq!(queue.pop_front(), Some(4));
+        assert_eq!(queue.pop_front(), Some(5));
+        assert_eq!(queue.len(), 2);
     }
 }
